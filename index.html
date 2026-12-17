@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Web EFB - Avionics Style</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- Leaflet CSS & JS (国土地理院地図表示用) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        /* G1000風のカスタムスタイルとフォント設定 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #000000;
+            color: #ffffff;
+            overflow: hidden; /* スクロールを防止して計器画面のように固定 */
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .font-mono-avn {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* ソフトキーの立体感と押し心地（モノクロ・コンパクト仕様） */
+        .softkey-btn {
+            background: #000000;
+            border: 1px solid #52525b;
+            color: #ffffff;
+            transition: all 0.08s ease;
+        }
+        .softkey-btn:active {
+            background: #27272a;
+            transform: translateY(1px);
+            border-color: #ffffff;
+        }
+        .softkey-active {
+            background: #ffffff !important;
+        }
+        /* アナンシエーター用の点滅アニメーション（文字色と背景色を反転） */
+        @keyframes alert-blink-fail {
+            0%, 49% {
+                background-color: #ef4444; /* 赤背景 */
+                color: #000000;            /* 黒文字 */
+            }
+            50%, 100% {
+                background-color: #000000; /* 黒背景 */
+                color: #ef4444;            /* 赤文字 */
+            }
+        }
+        @keyframes alert-blink-low {
+            0%, 49% {
+                background-color: #eab308; /* 黄背景 */
+                color: #000000;            /* 黒文字 */
+            }
+            50%, 100% {
+                background-color: #000000; /* 黒背景 */
+                color: #facc15;            /* 黄文字 */
+            }
+        }
+        .animate-alert-blink-fail {
+            animation: alert-blink-fail 0.8s step-end infinite;
+        }
+        .animate-alert-blink-low {
+            animation: alert-blink-low 0.8s step-end infinite;
+        }
+        /* Leafletコントロールのモノクロ化（地図本体はカラーのまま） */
+        #gsi-map {
+            background-color: #000000;
+        }
+        .leaflet-control-zoom a {
+            background-color: #000000 !important;
+            color: #ffffff !important;
+            border-color: #52525b !important;
+        }
+        .leaflet-control-zoom a:hover {
+            background-color: #27272a !important;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col justify-between bg-black text-white">
+
+    <!-- トップバー（左上に地理院タイルの出典注記を表示） -->
+    <header class="w-full h-10 bg-black border-b border-zinc-600 flex items-center justify-between px-3 text-[10px] sm:text-xs font-mono-avn shrink-0">
+        <div class="text-zinc-300 truncate">
+            出典：国土地理院（地理院タイル）
+        </div>
+    </header>
+
+    <!-- メインディスプレイ領域 -->
+    <main class="flex-1 w-full relative overflow-hidden bg-black flex flex-col">
+
+        <!-- 1. 起動画面 (STARTUP / SPLASH VIEW) -->
+        <section id="view-startup" class="w-full h-full flex flex-col items-center justify-center p-4 sm:p-8 relative">
+            <div class="w-full max-w-4xl border border-zinc-600 bg-black rounded-sm p-4 sm:p-6 flex flex-col space-y-4">
+                
+                <!-- タイトルヘッダー -->
+                <div class="flex flex-col sm:flex-row sm:items-end justify-between border-b border-zinc-600 pb-3">
+                    <div>
+                        <h1 class="text-xl sm:text-3xl font-bold tracking-wider text-white">
+                            WEB EFB <span class="text-sm sm:text-base font-normal text-zinc-400 font-mono-avn">M1000-STYLE</span>
+                        </h1>
+                        <p class="text-xs text-zinc-400 font-mono-avn mt-1">SYSTEM SOFTWARE VERSION 1.00.0 (PRIVATE BUILD)</p>
+                    </div>
+                    <div class="mt-2 sm:mt-0 text-right font-mono-avn">
+                        <span class="inline-block px-2 py-0.5 text-xs font-bold bg-black text-white border border-zinc-500 rounded-sm">
+                            SYSTEM READY
+                        </span>
+                    </div>
+                </div>
+
+                <!-- データベース・ステータスグリッド -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono-avn text-xs sm:text-sm">
+                    <!-- 左カラム：システム情報 -->
+                    <div class="bg-black border border-zinc-600 p-3 rounded-sm">
+                        <h2 class="text-white font-bold mb-2 border-b border-zinc-700 pb-1">SYSTEM STATUS</h2>
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">MFD ENGINE</span>
+                                <span class="text-white">ONLINE</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">DISPLAY RES</span>
+                                <span id="screen-res" class="text-white">-- x --</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">BATTERY</span>
+                                <span class="text-white">EXT PWR / 100%</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">NETWORK</span>
+                                <span class="text-white">CONNECTED</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 右カラム：データベース期限 -->
+                    <div class="bg-black border border-zinc-600 p-3 rounded-sm">
+                        <h2 class="text-white font-bold mb-2 border-b border-zinc-700 pb-1">DATABASES</h2>
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">NAVIGATION</span>
+                                <span class="text-white">CYCLE 2612 (DEMO)</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">TERRAIN</span>
+                                <span class="text-white">JPN-LOCAL VER 2.0</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">OBSTACLE</span>
+                                <span class="text-white">NOT FOR REAL NAV</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-zinc-400">CHECKLIST</span>
+                                <span class="text-white">USER DEFINED</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 免責事項ボックス -->
+                <div class="bg-black border border-zinc-600 p-3 rounded-sm text-xs sm:text-sm text-white leading-relaxed">
+                    <div class="flex items-center space-x-2 text-white font-bold font-mono-avn mb-1">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+                        <span>CAUTION / ADVISORY</span>
+                    </div>
+                    <p>
+                        本アプリケーションは身内での利用・シミュレーションを目的とした非公式のWeb EFBです。
+                        航空法に基づく認証機器ではありません。実際の飛行におけるプライマリな航法・計器としては使用しないでください。
+                    </p>
+                </div>
+
+                <!-- 操作ガイド -->
+                <div class="flex items-center justify-between pt-2 text-xs sm:text-sm font-mono-avn">
+                    <div class="text-zinc-300">
+                        LEFT [▲]: CONFIG
+                    </div>
+                    <div class="text-white animate-blink-slow font-bold">
+                        RIGHT [▲]: MAP &rarr;
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. 設定画面 (CONFIG VIEW - 左端のキーで表示) -->
+        <section id="view-config" class="hidden w-full h-full flex-col p-4 sm:p-6 bg-black font-mono-avn">
+            <div class="flex items-center justify-between border-b border-zinc-600 pb-2 mb-4">
+                <h2 class="text-lg sm:text-xl font-bold text-white">SYSTEM CONFIG</h2>
+                <button onclick="switchView('startup')" class="px-3 py-1 bg-black hover:bg-zinc-900 text-xs text-white border border-zinc-600 rounded-sm">
+                    RETURN TO STARTUP
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl w-full mx-auto overflow-y-auto pb-4">
+                <!-- 単位設定 -->
+                <div class="bg-black border border-zinc-600 rounded-sm p-4 space-y-3">
+                    <h3 class="text-sm font-bold text-white border-b border-zinc-700 pb-1">UNITS / DISPLAY</h3>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">DISTANCE / SPD</span>
+                        <select class="bg-black border border-zinc-600 text-white px-2 py-1 rounded-sm text-xs">
+                            <option>NM / KT</option>
+                            <option>KM / KMH</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">ALTITUDE</span>
+                        <select class="bg-black border border-zinc-600 text-white px-2 py-1 rounded-sm text-xs">
+                            <option>FEET (FT)</option>
+                            <option>METER (M)</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">TIME FORMAT</span>
+                        <select class="bg-black border border-zinc-600 text-white px-2 py-1 rounded-sm text-xs">
+                            <option>UTC (Z)</option>
+                            <option>LOCAL (JST)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- 機体設定（デモ） -->
+                <div class="bg-black border border-zinc-600 rounded-sm p-4 space-y-3">
+                    <h3 class="text-sm font-bold text-white border-b border-zinc-700 pb-1">AIRCRAFT PROFILE</h3>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">CALLSIGN</span>
+                        <input type="text" value="JA000X" class="bg-black border border-zinc-600 text-white text-right px-2 py-1 rounded-sm text-xs w-28 uppercase">
+                    </div>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">CRUISE TAS</span>
+                        <input type="number" value="120" class="bg-black border border-zinc-600 text-white text-right px-2 py-1 rounded-sm text-xs w-28">
+                    </div>
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="text-zinc-400">FUEL FLOW (GPH)</span>
+                        <input type="number" value="8.5" step="0.1" class="bg-black border border-zinc-600 text-white text-right px-2 py-1 rounded-sm text-xs w-28">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. 地図画面 (MAP VIEW - 右端のキーで表示) -->
+        <section id="view-map" class="hidden w-full h-full relative bg-black overflow-hidden">
+            <!-- カラーの国土地理院地図コンテナ -->
+            <div id="gsi-map" class="w-full h-full z-0"></div>
+        </section>
+
+        <!-- トースト通知（未実装キー押下時のフィードバック） -->
+        <div id="toast" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 bg-black border border-zinc-500 text-white px-4 py-2 rounded-sm font-mono-avn text-xs shadow-lg z-50">
+            MSG
+        </div>
+
+        <!-- 右側スライドイン・サイドバー（地図画面のみ表示、横幅はソフトキー1個分：10%） -->
+        <div id="right-sidebar" class="hidden absolute top-0 right-0 h-full w-[10%] min-w-[44px] z-[1001] flex items-center transition-transform duration-200 translate-x-full">
+            <!-- G1000風 警告ライト（アナンシエーター）領域：バーの左隣に固定して動きを完全一致させる -->
+            <div id="annunciator-panel" class="absolute bottom-3 right-full mr-3 flex flex-col items-end space-y-1 pointer-events-none">
+                <div id="gps-annunciator" class="hidden bg-black border font-mono-avn font-bold text-xs sm:text-sm px-2.5 py-1 rounded-sm tracking-wider shadow-lg whitespace-nowrap">
+                    --
+                </div>
+            </div>
+            <!-- 引き出し用タブ（バーの左側に配置、タップで開閉） -->
+            <button id="sidebar-handle" onclick="toggleRightSidebar()" aria-label="Toggle Sidebar"
+                class="absolute -left-6 w-6 h-20 bg-black border-y border-l border-zinc-600 text-white rounded-l-sm flex items-center justify-center text-[10px] font-mono-avn hover:bg-zinc-900 active:bg-zinc-800 shadow-lg">
+                <span id="sidebar-handle-icon">◀</span>
+            </button>
+            <!-- サイドバー本体（ズームキー配置） -->
+            <div class="w-full h-full bg-black border-l border-zinc-600 flex flex-col items-center justify-start pt-4 space-y-3 shadow-xl">
+                <button onclick="zoomMap(1)" aria-label="Zoom In"
+                    class="w-4/5 aspect-square max-w-[44px] bg-black border border-zinc-600 text-white font-mono-avn text-lg font-bold rounded-sm hover:bg-zinc-900 active:bg-zinc-800 flex items-center justify-center">
+                    +
+                </button>
+                <button onclick="zoomMap(-1)" aria-label="Zoom Out"
+                    class="w-4/5 aspect-square max-w-[44px] bg-black border border-zinc-600 text-white font-mono-avn text-lg font-bold rounded-sm hover:bg-zinc-900 active:bg-zinc-800 flex items-center justify-center">
+                    -
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- ソフトキーラベル表示バー（現在の画面に応じて動的に更新） -->
+    <div class="w-full bg-black border-t border-zinc-600 px-1 pt-1 shrink-0">
+        <div class="grid grid-cols-10 gap-1 w-full text-center font-mono-avn text-[10px] sm:text-xs font-bold leading-none">
+            <div id="sk-label-1" class="h-5 flex items-center justify-center border border-zinc-600 bg-black text-white rounded-sm truncate">CONFIG</div>
+            <div id="sk-label-2" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-3" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-4" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-5" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-6" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-7" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-8" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-9" class="h-5 flex items-center justify-center text-zinc-600 rounded-sm truncate"></div>
+            <div id="sk-label-10" class="h-5 flex items-center justify-center border border-zinc-600 bg-black text-white rounded-sm truncate">ENTER</div>
+        </div>
+    </div>
+
+    <!-- 下部ソフトキーバー（10個のキーをコンパクトに配置、ラベルは白字の▲） -->
+    <footer class="w-full bg-black p-1 shrink-0">
+        <div class="grid grid-cols-10 gap-1 w-full">
+            <button id="sk-1" onclick="handleSoftkey(1)" aria-label="Softkey 1" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-2" onclick="handleSoftkey(2)" aria-label="Softkey 2" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-3" onclick="handleSoftkey(3)" aria-label="Softkey 3" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-4" onclick="handleSoftkey(4)" aria-label="Softkey 4" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-5" onclick="handleSoftkey(5)" aria-label="Softkey 5" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-6" onclick="handleSoftkey(6)" aria-label="Softkey 6" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-7" onclick="handleSoftkey(7)" aria-label="Softkey 7" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-8" onclick="handleSoftkey(8)" aria-label="Softkey 8" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-9" onclick="handleSoftkey(9)" aria-label="Softkey 9" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+            <button id="sk-10" onclick="handleSoftkey(10)" aria-label="Softkey 10" class="softkey-btn h-8 sm:h-9 rounded-sm flex items-center justify-center text-xs sm:text-sm font-mono-avn">▲</button>
+        </div>
+    </footer>
+
+    <script>
+        // 現在の画面状態 ('startup' | 'config' | 'map')
+        let currentView = 'startup';
+        let toastTimer = null;
+        let gsiMap = null;
+        let gpsMarker = null;
+        let gpsAccuracyCircle = null;
+        let gpsWatchId = null;
+        let hasCenteredOnGps = false;
+
+        // 警告（アナンシエーター）の状態管理
+        let gpsAlertStatus = 'ok';      // 'ok' | 'low' | 'fail'
+        let isAlertBlinking = false;    // 現在点滅中かどうか
+        let isRightSidebarOpen = false; // 右サイドバーの開閉状態
+
+        /**
+         * 国土地理院地図（カラー）の初期化とGPS連動開始
+         */
+        function initMap() {
+            if (gsiMap) return;
+            // 初期位置：鹿児島空港（RJFK）付近
+            gsiMap = L.map('gsi-map', {
+                center: [31.8034, 130.7194],
+                zoom: 11,
+                zoomControl: false, // ズームボタンは右サイドバーに配置
+                attributionControl: false // 出典は上部バーの左上に表示するためオフ
+            });
+
+            // 地理院タイル（標準地図・カラー）
+            L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+                maxZoom: 18,
+                minZoom: 5
+            }).addTo(gsiMap);
+
+            // GPS（Geolocation API）の監視を開始
+            startGpsTracking();
+        }
+
+        /**
+         * 右サイドバーの開閉を切り替え
+         */
+        function toggleRightSidebar() {
+            isRightSidebarOpen = !isRightSidebarOpen;
+            const sidebar = document.getElementById('right-sidebar');
+            const handleIcon = document.getElementById('sidebar-handle-icon');
+
+            if (isRightSidebarOpen) {
+                sidebar.classList.remove('translate-x-full');
+                sidebar.classList.add('translate-x-0');
+                if (handleIcon) handleIcon.textContent = '▶';
+            } else {
+                sidebar.classList.remove('translate-x-0');
+                sidebar.classList.add('translate-x-full');
+                if (handleIcon) handleIcon.textContent = '◀';
+            }
+
+            // ALARTソフトキーの位置（9番 / 10番）を更新
+            updateSoftkeyLabels(currentView);
+        }
+
+        /**
+         * GPS警告（アナンシエーター）の描画更新
+         */
+        function renderGpsAnnunciator() {
+            const el = document.getElementById('gps-annunciator');
+            if (!el) return;
+
+            el.classList.remove(
+                'hidden',
+                'border-red-500', 'text-red-500', 'animate-alert-blink-fail',
+                'border-yellow-400', 'text-yellow-400', 'animate-alert-blink-low'
+            );
+
+            if (gpsAlertStatus === 'fail') {
+                el.textContent = 'GPS FAIL';
+                el.classList.add('border-red-500', 'text-red-500');
+                if (isAlertBlinking) el.classList.add('animate-alert-blink-fail');
+            } else if (gpsAlertStatus === 'low') {
+                el.textContent = 'GPS ACCURACY LOW';
+                el.classList.add('border-yellow-400', 'text-yellow-400');
+                if (isAlertBlinking) el.classList.add('animate-alert-blink-low');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        /**
+         * GPS警告状態を更新（新しい警告が発生したら点滅を開始）
+         * @param {'ok' | 'low' | 'fail'} status
+         */
+        function setGpsAlert(status) {
+            if (status !== gpsAlertStatus) {
+                gpsAlertStatus = status;
+                isAlertBlinking = (status !== 'ok');
+                renderGpsAnnunciator();
+                updateSoftkeyLabels(currentView);
+            }
+        }
+
+        /**
+         * GPS（Geolocation API）の追跡を開始
+         */
+        function startGpsTracking() {
+            if (!navigator.geolocation) {
+                setGpsAlert('fail');
+                return;
+            }
+            if (gpsWatchId !== null) return;
+
+            gpsWatchId = navigator.geolocation.watchPosition(
+                (position) => {
+                    const { latitude, longitude, accuracy } = position.coords;
+                    // 精度50m超なら LOW、それ以下なら OK
+                    setGpsAlert(accuracy > 50 ? 'low' : 'ok');
+
+                    if (!gsiMap) return;
+                    const latlng = [latitude, longitude];
+
+                    if (!gpsMarker) {
+                        gpsMarker = L.circleMarker(latlng, {
+                            radius: 7,
+                            color: '#000000',
+                            weight: 2,
+                            fillColor: '#06b6d4',
+                            fillOpacity: 1
+                        }).addTo(gsiMap);
+                    } else {
+                        gpsMarker.setLatLng(latlng);
+                    }
+
+                    if (!gpsAccuracyCircle) {
+                        gpsAccuracyCircle = L.circle(latlng, {
+                            radius: accuracy,
+                            color: '#06b6d4',
+                            weight: 1,
+                            fillOpacity: 0.1
+                        }).addTo(gsiMap);
+                    } else {
+                        gpsAccuracyCircle.setLatLng(latlng);
+                        gpsAccuracyCircle.setRadius(accuracy);
+                    }
+
+                    if (!hasCenteredOnGps) {
+                        gsiMap.setView(latlng, 13);
+                        hasCenteredOnGps = true;
+                    }
+                },
+                () => {
+                    setGpsAlert('fail');
+                },
+                {
+                    enableHighAccuracy: true,
+                    maximumAge: 5000,
+                    timeout: 10000
+                }
+            );
+        }
+
+        /**
+         * サイドバーのズームボタン操作
+         * @param {number} delta +1 または -1
+         */
+        function zoomMap(delta) {
+            if (!gsiMap) {
+                showToast('OPEN MAP TO ZOOM');
+                return;
+            }
+            if (delta > 0) {
+                gsiMap.zoomIn();
+            } else {
+                gsiMap.zoomOut();
+            }
+        }
+
+        /**
+         * UTC時計の更新
+         */
+        function updateClock() {
+            const clockEl = document.getElementById('utc-clock');
+            if (!clockEl) return;
+            const now = new Date();
+            const hh = String(now.getUTCHours()).padStart(2, '0');
+            const mm = String(now.getUTCMinutes()).padStart(2, '0');
+            const ss = String(now.getUTCSeconds()).padStart(2, '0');
+            clockEl.textContent = `${hh}:${mm}:${ss}`;
+        }
+
+        /**
+         * 画面解像度の表示更新
+         */
+        function updateResolution() {
+            const resEl = document.getElementById('screen-res');
+            if (resEl) {
+                resEl.textContent = `${window.innerWidth} x ${window.innerHeight}`;
+            }
+        }
+
+        /**
+         * 現在の画面に応じてソフトキー上部のラベルを更新
+         * @param {'startup' | 'config' | 'map'} viewName
+         */
+        function updateSoftkeyLabels(viewName) {
+            const configs = {
+                startup: { 1: 'CONFIG', 10: 'ENTER' },
+                map: { 1: 'CONFIG' },
+                config: { 1: 'HOME', 10: 'MAP' }
+            };
+            const activeLabels = { ...(configs[viewName] || {}) };
+            // 地図画面でアナンシエータに警告が出ている場合のみ、サイドバー開時は右から2番目(sk-9)、閉時は一番右(sk-10)を ALART に設定
+            const hasAlert = viewName === 'map' && gpsAlertStatus !== 'ok';
+            const alertKeyIndex = isRightSidebarOpen ? 9 : 10;
+            if (hasAlert) {
+                activeLabels[alertKeyIndex] = 'ALART';
+            }
+
+            for (let i = 1; i <= 10; i++) {
+                const el = document.getElementById(`sk-label-${i}`);
+                if (!el) continue;
+                const text = activeLabels[i] || '';
+                el.textContent = text;
+                if (i === alertKeyIndex && hasAlert && isAlertBlinking) {
+                    // 警告点滅中は白背景に黒字（反転表示）
+                    el.className = 'h-5 flex items-center justify-center border border-white bg-white text-black rounded-sm truncate';
+                } else if (text) {
+                    el.className = 'h-5 flex items-center justify-center border border-zinc-600 bg-black text-white rounded-sm truncate';
+                } else {
+                    el.className = 'h-5 flex items-center justify-center border border-transparent text-zinc-600 rounded-sm truncate';
+                }
+            }
+        }
+
+        /**
+         * 画面の切り替え
+         * @param {'startup' | 'config' | 'map'} viewName 
+         */
+        function switchView(viewName) {
+            currentView = viewName;
+
+            // 全ビューを非表示
+            document.getElementById('view-startup').classList.add('hidden');
+            document.getElementById('view-config').classList.add('hidden');
+            document.getElementById('view-map').classList.add('hidden');
+
+            // 右サイドバー（アナンシエータ含む）は地図画面以外では非表示
+            const sidebar = document.getElementById('right-sidebar');
+            if (sidebar) {
+                if (viewName === 'map') {
+                    sidebar.classList.remove('hidden');
+                } else {
+                    sidebar.classList.add('hidden');
+                }
+            }
+
+            // ソフトキーのアクティブ状態をリセット
+            document.getElementById('sk-1').classList.remove('softkey-active');
+            document.getElementById('sk-10').classList.remove('softkey-active');
+
+            // 選択されたビューを表示
+            if (viewName === 'startup') {
+                document.getElementById('view-startup').classList.remove('hidden');
+                document.getElementById('view-startup').classList.add('flex');
+            } else if (viewName === 'config') {
+                document.getElementById('view-config').classList.remove('hidden');
+                document.getElementById('view-config').classList.add('flex');
+            } else if (viewName === 'map') {
+                document.getElementById('view-map').classList.remove('hidden');
+                // 地図の初期化と表示領域の再計算（非表示状態からの復帰時に必須）
+                initMap();
+                setTimeout(() => {
+                    if (gsiMap) gsiMap.invalidateSize();
+                }, 50);
+            }
+
+            // ラベルを更新
+            updateSoftkeyLabels(viewName);
+        }
+
+        /**
+         * トーストメッセージを表示（alertの代替）
+         * @param {string} msg 
+         */
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('hidden');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 2000);
+        }
+
+        /**
+         * 下部10個のソフトキーの押下処理
+         * @param {number} index 1〜10のキー番号
+         */
+        function handleSoftkey(index) {
+            const alertKeyIndex = isRightSidebarOpen ? 9 : 10;
+
+            // 地図画面でALARTキー（サイドバー開時は9番、閉時は10番）が押され、警告点滅中の場合は最優先で停止
+            if (currentView === 'map' && index === alertKeyIndex && gpsAlertStatus !== 'ok' && isAlertBlinking) {
+                isAlertBlinking = false;
+                renderGpsAnnunciator();
+                updateSoftkeyLabels(currentView);
+                return;
+            }
+
+            if (index === 1) {
+                if (currentView === 'startup' || currentView === 'map') {
+                    switchView('config');
+                } else {
+                    // config の場合は HOME として起動画面へ戻る
+                    switchView('startup');
+                }
+            } else if (index === 10) {
+                if (currentView === 'startup' || currentView === 'config') {
+                    switchView('map');
+                }
+            } else {
+                showToast(`SOFTKEY ${index}: NOT ASSIGNED`);
+            }
+        }
+
+        // 初期化
+        window.addEventListener('resize', updateResolution);
+        window.addEventListener('DOMContentLoaded', () => {
+            updateClock();
+            setInterval(updateClock, 1000);
+            updateResolution();
+            updateSoftkeyLabels(currentView);
+        });
+    </script>
+</body>
+</html>
